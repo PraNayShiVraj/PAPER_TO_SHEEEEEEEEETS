@@ -77,11 +77,11 @@ Your ONLY job is to extract ALL marked bubble responses and personal details fro
   * Fourth option (D) = 4
 
 ### QUESTION KEY RULES:
-- If the question has descriptive text → use that text as the key
-  Example: "1. How was the service?" → key = "How was the service?"
+- If the question has descriptive text → use that question number as the key and do it for every question
+  Example: "1. How was the service?" → key = "1"
 - If the question has NO text, just a number → use "Question N"
-  Example: "2." with options A B C D → key = "Question 2"
-- Number-only continuation pages like "12. ☐ A ☐ B ☐ C ☑ D" → key = "Question 12"
+  Example: "2." with options A B C D → key = "2"
+  select the appropiate option and output it given above
 
 ### CRITICAL INSTRUCTIONS:
 1. Extract EVERY question that appears in the OCR text — do NOT skip any
@@ -102,7 +102,7 @@ Your ONLY job is to extract ALL marked bubble responses and personal details fro
   "Contact_Number": "number_or_Unknown",
   "Gender": "Male_or_Female_or_Other_or_Unknown",
   "responses": {{
-    "How was the service?": 1,
+    "<question number>": 1,
     "Question 2": 3,
     "Question 12": 4
   }}

@@ -100,7 +100,7 @@ def new_form():
         db.metadata.create_all(db.engine)
 
         # PDF Generation Logic
-        font_pth = r'E:\ngo\form-manager\form_generator\fonts\NotoSans-VariableFont_wdth,wght.ttf'
+        font_pth = r'C:\College\cep\form-manager-pranay\form_generator\fonts\NotoSans-VariableFont_wdth,wght.ttf'
         output_dir = os.path.join(os.getcwd(), 'forms')
         
         if not os.path.exists(output_dir):
