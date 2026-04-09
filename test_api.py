@@ -1,7 +1,7 @@
 import os
 from mistralai.client import Mistral
 
-API_KEY = os.environ.get("MISTRAL_API_KEY", "")
+API_KEY = "PTi82vsaj9TxFt0nak1S8vkdzySII73B"
 if not API_KEY:
     print("❌ MISTRAL_API_KEY not set!")
     exit(1)

@@ -1,111 +1,85 @@
-# sheets_exporter.py
+import gspread
 import json
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
+from oauth2client.service_account import ServiceAccountCredentials
+from sqlalchemy import inspect, text
 
-SCOPES = [
-    'https://www.googleapis.com/auth/spreadsheets',
-    'https://www.googleapis.com/auth/drive'
-]
-CREDENTIALS_FILE = 'google_credentials.json'
+def sync_db_to_sheet(db, table_name):
+    scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
+    
+    try:
+        # 1. Setup Google Client
+        creds = ServiceAccountCredentials.from_json_keyfile_name("google_credentials.json", scope)
+        client = gspread.authorize(creds)
+        
+        # 2. Get the Base Data from PostgreSQL
+        inspector = inspect(db.engine)
+        # Get all columns EXCEPT the 'responses' JSON column
+        base_columns = [col['name'] for col in inspector.get_columns(table_name) if col['name'] != 'responses']
+        
+        # 3. Fetch rows and convert to dictionaries immediately
+        result = db.session.execute(text(f"SELECT * FROM {table_name}"))
+        rows = result.fetchall()
+        
+        # Convert SQLAlchemy Row objects to standard Python dictionaries
+        parsed_rows = [row._asdict() for row in rows]
 
+        # 4. Extract all unique question keys from the JSON column
+        all_questions = []
+        for p_row in parsed_rows:
+            resp = p_row.get('responses', {})
+            
+            # Handle cases where responses might be a string instead of a dict
+            if isinstance(resp, str):
+                try:
+                    resp = json.loads(resp)
+                except:
+                    resp = {}
+            
+            if resp:
+                for question in resp.keys():
+                    if question not in all_questions:
+                        all_questions.append(question)
 
-def _get_services():
-    creds = service_account.Credentials.from_service_account_file(
-        CREDENTIALS_FILE, scopes=SCOPES
-    )
-    sheets_service = build('sheets', 'v4', credentials=creds)
-    drive_service = build('drive', 'v3', credentials=creds)
-    return sheets_service, drive_service
+        # 5. Build final headers: [id, name, age...] + [q1, q2, q3...]
+        final_headers = base_columns + all_questions
+        bulk_data = [final_headers]
+        
+        # 6. Fill the data rows
+        for p_row in parsed_rows:
+            formatted_row = []
+            
+            # Part A: Add static columns (Full_name, Age, etc.)
+            for col in base_columns:
+                val = p_row.get(col, "")
+                formatted_row.append(str(val) if val is not None else "")
+            
+            # Part B: Add dynamic question columns
+            resp_dict = p_row.get('responses', {})
+            if isinstance(resp_dict, str):
+                try:
+                    resp_dict = json.loads(resp_dict)
+                except:
+                    resp_dict = {}
 
+            for q in all_questions:
+                # If question exists, take value. If None or missing, leave empty string.
+                val = resp_dict.get(q)
+                formatted_row.append(str(val) if val is not None else "")
+            
+            bulk_data.append(formatted_row)
 
-def export_table_to_sheets(rows, form_name):
-    """
-    rows: list of dicts with keys: Full_name, Age, Contact_Number, Gender, responses
-    form_name: used to name the spreadsheet as '<form_name>_sheets'
-    Returns: the URL of the created Google Sheet
-    """
-    sheets_service, drive_service = _get_services()
-    spreadsheet_title = f"{form_name}_sheets"
+        # 7. Open/Create and Update
+        try:
+            spreadsheet = client.open(table_name)
+        except gspread.exceptions.SpreadsheetNotFound:
+            spreadsheet = client.create(table_name)
+            spreadsheet.share('your-email@gmail.com', perm_type='user', role='writer')
 
-    # ── Collect all unique question keys across all rows ──────────────────
-    all_question_keys = []
-    seen = set()
-    for row in rows:
-        responses = row.get('responses') or {}
-        if isinstance(responses, str):
-            responses = json.loads(responses)
-        for key in responses.keys():
-            if key not in seen:
-                seen.add(key)
-                all_question_keys.append(key)
+        sheet = spreadsheet.sheet1
+        sheet.clear() 
+        sheet.update('A1', bulk_data)
+        
+        print(f"✅ Sync successful: {table_name} updated with flattened columns.")
 
-    # ── Build header row ───────────────────────────────────────────────────
-    identity_cols = ['Full Name', 'Age', 'Contact Number', 'Gender']
-    # Map question keys → display labels (Q1, Q2, ...)
-    question_labels = [f"Q{i+1}" for i in range(len(all_question_keys))]
-    headers = identity_cols + question_labels
-
-    # ── Build data rows ────────────────────────────────────────────────────
-    sheet_rows = [headers]
-    for row in rows:
-        responses = row.get('responses') or {}
-        if isinstance(responses, str):
-            responses = json.loads(responses)
-
-        identity = [
-            row.get('Full_name', ''),
-            row.get('Age', ''),
-            row.get('Contact_Number', ''),
-            row.get('Gender', ''),
-        ]
-        response_values = [
-            str(responses.get(key, '')) for key in all_question_keys
-        ]
-        sheet_rows.append(identity + response_values)
-
-    # ── Create the spreadsheet ─────────────────────────────────────────────
-    spreadsheet = sheets_service.spreadsheets().create(body={
-        'properties': {'title': spreadsheet_title},
-        'sheets': [{'properties': {'title': 'Responses'}}]
-    }).execute()
-
-    spreadsheet_id = spreadsheet['spreadsheetId']
-    spreadsheet_url = spreadsheet['spreadsheetUrl']
-
-    # ── Write data ─────────────────────────────────────────────────────────
-    sheets_service.spreadsheets().values().update(
-        spreadsheetId=spreadsheet_id,
-        range='Responses!A1',
-        valueInputOption='RAW',
-        body={'values': sheet_rows}
-    ).execute()
-
-    # ── Bold + freeze the header row ───────────────────────────────────────
-    sheet_id = spreadsheet['sheets'][0]['properties']['sheetId']
-    sheets_service.spreadsheets().batchUpdate(
-        spreadsheetId=spreadsheet_id,
-        body={'requests': [
-            {
-                'repeatCell': {
-                    'range': {'sheetId': sheet_id, 'startRowIndex': 0, 'endRowIndex': 1},
-                    'cell': {'userEnteredFormat': {'textFormat': {'bold': True}}},
-                    'fields': 'userEnteredFormat.textFormat.bold'
-                }
-            },
-            {
-                'updateSheetProperties': {
-                    'properties': {'sheetId': sheet_id, 'gridProperties': {'frozenRowCount': 1}},
-                    'fields': 'gridProperties.frozenRowCount'
-                }
-            }
-        ]}
-    ).execute()
-
-    # ── Make it accessible (optional: anyone with link can view) ───────────
-    drive_service.permissions().create(
-        fileId=spreadsheet_id,
-        body={'type': 'anyone', 'role': 'reader'}
-    ).execute()
-
-    return spreadsheet_url, spreadsheet_title
+    except Exception as e:
+        print(f"❌ Sync Failed for {table_name}: {e}")

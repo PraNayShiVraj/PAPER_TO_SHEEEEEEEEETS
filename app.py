@@ -5,7 +5,9 @@ from sqlalchemy import Table, Column, Integer, String, MetaData, insert, inspect
 import os
 import json
 import requests
+import time
 from dotenv import load_dotenv
+from sheets_exporter import sync_db_to_sheet
 
 # Load sensitive keys from .env
 load_dotenv()
@@ -18,7 +20,7 @@ CORS(app)
 
 # --- 1. Database Configuration (Consolidated) ---
 # Fetched from your .env file
-app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'postgresql://postgres:password@localhost:5432/test')
+app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'postgresql://postgres:9012@localhost:5432/test')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db = SQLAlchemy(app)
@@ -88,6 +90,7 @@ def new_form():
         new_table = Table(
             table_name, db.metadata,
             Column('id', Integer, primary_key=True),
+            Column('Date', String(20)),
             Column('Full_name', String(255)),
             Column('Age', String(100)),
             Column('Contact_Number', String(20)),
@@ -100,7 +103,7 @@ def new_form():
         db.metadata.create_all(db.engine)
 
         # PDF Generation Logic
-        font_pth = r'C:\College\cep\form-manager-pranay\form_generator\fonts\NotoSans-VariableFont_wdth,wght.ttf'
+        font_pth = r'F:\work\form-manager-pranay\form_generator\fonts\NotoSans-Italic-VariableFont_wdth,wght.ttf'
         output_dir = os.path.join(os.getcwd(), 'forms')
         
         if not os.path.exists(output_dir):
@@ -168,6 +171,7 @@ def upload():
             try:
                 # ── Page 1: identity + first set of responses ───────────────
                 first_image_path, _ = folder_entries[0]
+                time.sleep(2)  # Delay to avoid rate limits
                 scan_data = process_omr(first_image_path)
                 print(f"[{folder_name}] page1 scan_data: {scan_data}")
 
@@ -194,6 +198,7 @@ def upload():
                     size = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
                     print(f"[{folder_name}] page{page_idx} path={temp_path} | size={size} bytes")
 
+                    time.sleep(2)  # Delay between pages
                     extra_data = process_omr(temp_path)
                     print(f"[{folder_name}] page{page_idx} raw extra_data: {extra_data}")
 
@@ -223,45 +228,50 @@ def upload():
                 table_columns = {col.name for col in target_table.columns}
 
                 row_data = {
-                    "Full_name":      scan_data.get("Full_name", "Unknown"),
-                    "Age":            scan_data.get("Age", "Unknown"),
-                    "Contact_Number": scan_data.get("Contact_Number", "Unknown"),
-                    "Gender":         scan_data.get("Gender", "Other"),
-                    "responses":      all_responses,
+                    "Full_name":       scan_data.get("Full_name", "Unknown"),
+                    "Date":            scan_data.get("Date", "Unknown"),
+                    "Age":             scan_data.get("Age", "Unknown"),
+                    "Contact_Number":  scan_data.get("Contact_Number", "Unknown"),
+                    "Gender":          scan_data.get("Gender", "Other"),
+                    "responses":       all_responses,
                 }
+                
                 filtered_data = {k: v for k, v in row_data.items() if k in table_columns}
 
                 if not filtered_data:
-                    errors.append({
-                        "folder": folder_name,
-                        "error": "No matching columns found.",
-                        "table_columns": list(table_columns)
-                    })
+                    errors.append({"folder": folder_name, "error": "No matching columns found."})
                     continue
 
-                stmt = insert(target_table).values(**filtered_data)
-                db.session.execute(stmt)
-                db.session.commit()
+                # --- CORRECTED INSERT LOGIC ---
+                try:
+                    stmt = insert(target_table).values(**filtered_data)
+                    db.session.execute(stmt)
+                    db.session.commit()
+                    
+                    # Sync to sheets if needed
+                    try:
+                        sync_db_to_sheet(db, target_table_name)
+                    except:
+                        print("Sheet sync failed, but DB updated.")
 
-                results.append({
-                    "folder":          folder_name,
-                    "status":          "success",
-                    "inserted_into":   target_table_name,
-                    "pages_processed": len(folder_entries),
-                    "total_responses": len(all_responses),
-                    "data":            {**scan_data, "responses": all_responses},
-                })
+                    results.append({
+                        "folder":          folder_name,
+                        "status":          "success",
+                        "inserted_into":   target_table_name,
+                        "data":            {**scan_data, "responses": all_responses},
+                    })
+                except Exception as db_err:
+                    db.session.rollback()
+                    errors.append({"folder": folder_name, "error": f"DB Insert failed: {db_err}"})
 
-            except Exception as e:
-                db.session.rollback()
-                errors.append({"folder": folder_name, "error": str(e)})
+            except Exception as folder_err:
+                errors.append({"folder": folder_name, "error": str(folder_err)})
 
     finally:
-        # ── Step 3: Clean up ALL temp files once everything is done ─────────
+        # Cleanup temp files
         for temp_path in all_temp_paths:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
-                print(f"[DEBUG] cleaned up {temp_path}")
 
     return jsonify({
         "total_folders": len(subfolder_map),

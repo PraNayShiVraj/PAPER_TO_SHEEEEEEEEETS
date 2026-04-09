@@ -23,10 +23,11 @@ def create_omr(filename, data, font_path, form_name):
     c.setFont(font_name_tag, 18)
     c.drawCentredString(width/2, height - 40, form_name.upper())
     c.setFont(font_name_tag, 10)
-    c.drawString(left_margin, height - 70, f"Full Name: {'_'*76}")
-    c.drawString(left_margin, height - 90, f"Age: {'_'*10}")
-    c.drawRightString(right_margin, height - 70, "Date: ____/____/____")
-    c.drawString(left_margin, height - 110, "Gender:")
+    c.drawString(left_margin, height - 70, f"Full Name {'_'*76}")
+    c.drawString(left_margin, height - 90, f"Age {'_'*10}")
+    c.drawString(left_margin + 90, height - 90, f"Contact Number {'_'*40}")
+    c.drawRightString(right_margin, height - 70, "Date ____/____/____")
+    c.drawString(left_margin, height - 110, "Gender")
 
 # Male option
     c.circle(left_margin + 70, height - 107, 5)  # circle
@@ -35,6 +36,11 @@ def create_omr(filename, data, font_path, form_name):
     # Female option
     c.circle(left_margin + 140, height - 107, 5)
     c.drawString(left_margin + 150, height - 110, "Female")
+
+    # Others 
+    c.circle(left_margin + 210, height - 107, 5)
+    c.drawString(left_margin + 220, height - 110, "Others")
+
     c.line(left_margin, height - 125, right_margin, height - 125)
 
     y_pos = height - 155 
