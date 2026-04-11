@@ -1,12 +1,14 @@
 from flask import Flask, jsonify, request, render_template, send_file
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import Table, Column, Integer, String, MetaData, insert, inspect
+from sqlalchemy import Table, Column, Integer, String, MetaData, insert, inspect, text
 import os
 import json
 import requests
 import time
 from dotenv import load_dotenv
+import gspread
+from oauth2client.service_account import ServiceAccountCredentials
 from sheets_exporter import sync_db_to_sheet
 
 # Load sensitive keys from .env
@@ -59,6 +61,106 @@ def health():
             'message': 'API is running, but Database connection failed.',
             'error': str(e)
         }), 500
+
+@app.route('/api/export_to_sheets', methods=['POST'])
+def export_to_sheets():
+    data = request.json
+    form_name = data.get('form_name')
+    sheet_name = data.get('sheet_name')
+    
+    try:
+        table_name = f"{form_name}_responses"
+        
+        # Fetch data using the same logic as sheets_exporter.py
+        inspector = inspect(db.engine)
+        base_columns = [col['name'] for col in inspector.get_columns(table_name) if col['name'] != 'responses']
+        
+        result = db.session.execute(text(f"SELECT * FROM {table_name}"))
+        rows = result.fetchall()
+        parsed_rows = [row._asdict() for row in rows]
+        
+        # Extract questions from responses
+        all_questions = []
+        for p_row in parsed_rows:
+            resp = p_row.get('responses', {})
+            if isinstance(resp, str):
+                try:
+                    resp = json.loads(resp)
+                except:
+                    resp = {}
+            if resp:
+                for question in resp.keys():
+                    if question not in all_questions:
+                        all_questions.append(question)
+        
+        # Build headers and data
+        final_headers = base_columns + sorted(all_questions)
+        bulk_data = [final_headers]
+        
+        for p_row in parsed_rows:
+            formatted_row = []
+            for col in base_columns:
+                val = p_row.get(col, "")
+                formatted_row.append(str(val) if val is not None else "")
+            
+            resp_dict = p_row.get('responses', {})
+            if isinstance(resp_dict, str):
+                try:
+                    resp_dict = json.loads(resp_dict)
+                except:
+                    resp_dict = {}
+            
+            for q in all_questions:
+                val = resp_dict.get(q)
+                formatted_row.append(str(val) if val is not None else "")
+            
+            bulk_data.append(formatted_row)
+        
+        # Google Sheets setup
+        scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
+        creds = ServiceAccountCredentials.from_json_keyfile_name("google_credentials.json", scope)
+        client = gspread.authorize(creds)
+        
+        try:
+            spreadsheet = client.open(sheet_name)
+        except gspread.exceptions.SpreadsheetNotFound:
+            spreadsheet = client.create(sheet_name)
+            # Share with your email - you'll need to replace this
+            spreadsheet.share('your-email@gmail.com', perm_type='user', role='writer')
+        
+        sheet = spreadsheet.sheet1
+        sheet.clear()
+        sheet.update('A1', bulk_data)
+        
+        return jsonify({"message": f"Data synced to {sheet_name}"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/rows/<form_name>', methods=['GET'])
+def get_rows(form_name):
+    try:
+        table_name = f"{form_name}_responses"
+        inspector = inspect(db.engine)
+        if table_name not in inspector.get_table_names():
+            return jsonify({"error": f"Table '{table_name}' does not exist"}), 404
+        
+        result = db.session.execute(text(f"SELECT * FROM {table_name}"))
+        rows = result.fetchall()
+        
+        # Convert to dict and handle responses JSON
+        parsed_rows = []
+        for row in rows:
+            row_dict = row._asdict()
+            if 'responses' in row_dict and isinstance(row_dict['responses'], str):
+                try:
+                    row_dict['responses'] = json.loads(row_dict['responses'])
+                except:
+                    row_dict['responses'] = {}
+            parsed_rows.append(row_dict)
+        
+        return jsonify({"rows": parsed_rows}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
     
 
 @app.route('/api/items', methods=['GET'])
@@ -103,7 +205,7 @@ def new_form():
         db.metadata.create_all(db.engine)
 
         # PDF Generation Logic
-        font_pth = r'F:\work\form-manager-pranay\form_generator\fonts\NotoSans-Italic-VariableFont_wdth,wght.ttf'
+        font_pth = os.path.join(os.getcwd(), 'form_generator', 'fonts', 'static', 'NotoSans-Regular.ttf')
         output_dir = os.path.join(os.getcwd(), 'forms')
         
         if not os.path.exists(output_dir):

@@ -12,4 +12,6 @@ Requests==2.33.0
 SQLAlchemy==2.0.48
 mistralai
 psycopg2-binary
+gspread
+oauth2client
 

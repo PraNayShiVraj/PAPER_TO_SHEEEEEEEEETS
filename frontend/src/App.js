@@ -95,6 +95,28 @@ function App() {
     finally { setLoading(false); }
   };
 
+  // ── Helper: Download Local CSV ──────────────────────────────────────────
+  const handleDownloadCSV = () => {
+    if (dbRows.length === 0) return;
+    const headers = dbColumns.join(",");
+    const identityCols = ['id', 'Full_name', 'Age', 'Contact_Number', 'Gender'];
+    const csvRows = dbRows.map(row => {
+      return dbColumns.map(col => {
+        const val = identityCols.includes(col) ? (row[col] ?? '') : (row.responses?.[col] ?? '');
+        const escaped = ('' + val).replace(/"/g, '""');
+        return `"${escaped}"`;
+      }).join(",");
+    });
+    const csvContent = [headers, ...csvRows].join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `${dbFormName}_data.csv`);
+    link.click();
+  };
+
+  // ── API: Sync to Google Sheets ──────────────────────────────────────────
   // ── API: Fetch DB Rows ───────────────────────────────────────────────────
   const handleFetchDb = async () => {
     if (!dbFormName.trim()) return alert("Enter a form name.");
@@ -105,7 +127,7 @@ function App() {
       if (res.ok && result.rows?.length) {
         const allQKeys = [...new Set(
           result.rows.flatMap(r => Object.keys(r.responses || {}))
-        )].sort((a, b) => parseInt(a.replace('Q', '')) - parseInt(b.replace('Q', '')));
+        )];
 
         const identityCols = ['id', 'Full_name', 'Age', 'Contact_Number', 'Gender'];
         setDbColumns([...identityCols, ...allQKeys]);
@@ -125,11 +147,11 @@ function App() {
   if (view === 'home') return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', backgroundColor: '#f4f4f9', fontFamily: 'Arial', gap: '16px' }}>
       <h1 style={{ fontSize: '2.5rem', color: '#333', marginBottom: '8px' }}>OMR System</h1>
-      <p style={{ color: '#777', marginBottom: '24px', fontSize: '15px' }}>Create forms, scan responses, and view data</p>
+      <p style={{ color: '#777', marginBottom: '24px', fontSize: '15px' }}>Create forms, scan responses, and Download sheets</p>
       <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', justifyContent: 'center' }}>
         <button onClick={handleStartCreation} style={btn('#28a745')}>+ Create New Form</button>
         <button onClick={() => setView('scanner')} style={btn('#007bff')}>Scan Feedbacks</button>
-        <button onClick={() => setView('db')} style={btn('#17a2b8')}>View Database</button>
+        <button onClick={() => setView('db')} style={btn('#17a2b8')}>Download sheets</button>
       </div>
     </div>
   );
@@ -182,68 +204,61 @@ function App() {
   );
 
   // ═══════════════════════════════════════════════════════════════════════
-  // VIEW DATABASE VIEW
+  // Sheets download
   // ═══════════════════════════════════════════════════════════════════════
   if (view === 'db') return (
     <div style={{ padding: '40px', fontFamily: 'Arial', minHeight: '100vh', backgroundColor: '#f4f4f9' }}>
-      <div style={{ ...card, marginBottom: '20px' }}>
-        <button onClick={() => { setView('home'); setDbRows([]); setDbColumns([]); setDbError(''); }} style={{ marginBottom: '20px', background: 'none', border: 'none', cursor: 'pointer', color: '#555', fontSize: '14px' }}>← Back</button>
-        <h2 style={{ marginTop: 0 }}>View Database Entries</h2>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end' }}>
-          <div style={{ flex: 1 }}>
-            <label style={{ fontSize: '13px', color: '#555', display: 'block', marginBottom: '6px' }}>Form Name</label>
-            <input
-              placeholder="e.g. my_survey_form"
-              value={dbFormName}
-              onChange={e => setDbFormName(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleFetchDb()}
-              style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #ccc', fontSize: '14px', boxSizing: 'border-box' }}
-            />
-          </div>
-          <button onClick={handleFetchDb} disabled={loading} style={btn('#17a2b8')}>
-            {loading ? "Loading..." : "Fetch Entries"}
+      <div style={{ maxWidth: '800px', margin: 'auto', ...card }}>
+        <button onClick={() => { setView('home'); setDbFormName(''); setDbRows([]); setDbColumns([]); setDbError(''); }} style={{ marginBottom: '20px', background: 'none', border: 'none', cursor: 'pointer', color: '#555', fontSize: '14px' }}>← Back</button>
+        <h2 style={{ textAlign: 'center', marginTop: 0 }}>Download Sheets</h2>
+
+        <div style={{ marginBottom: '20px' }}>
+          <input
+            type="text"
+            placeholder="Enter form name"
+            value={dbFormName}
+            onChange={(e) => setDbFormName(e.target.value)}
+            style={{ width: '100%', padding: '10px', borderRadius: '5px', border: '1px solid #ccc', fontSize: '14px', boxSizing: 'border-box' }}
+          />
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
+          <button onClick={handleFetchDb} disabled={loading} style={{ ...btn('#007bff'), flex: 1 }}>
+            {loading ? "Fetching..." : "Fetch Data"}
+          </button>
+          <button onClick={handleDownloadCSV} disabled={dbRows.length === 0} style={{ ...btn('#28a745'), flex: 1 }}>
+            Download CSV
           </button>
         </div>
+
+        {dbError && <p style={{ color: 'red', marginBottom: '20px' }}>{dbError}</p>}
+
+        {dbRows.length > 0 && (
+          <div style={{ marginTop: '20px' }}>
+            <h3>Data Preview ({dbRows.length} rows)</h3>
+            <div style={{ maxHeight: '400px', overflowY: 'auto', border: '1px solid #ddd', borderRadius: '5px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f8f9fa' }}>
+                    {dbColumns.map(col => <th key={col} style={{ padding: '8px', border: '1px solid #ddd', textAlign: 'left' }}>{col}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {dbRows.map((row, idx) => (
+                    <tr key={idx}>
+                      {dbColumns.map(col => {
+                        const identityCols = ['id', 'Full_name', 'Age', 'Contact_Number', 'Gender'];
+                        const val = identityCols.includes(col) ? (row[col] ?? '') : (row.responses?.[col] ?? '');
+                        return <td key={col} style={{ padding: '8px', border: '1px solid #ddd' }}>{val}</td>;
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
-
-      {dbError && (
-        <div style={{ padding: '14px 18px', backgroundColor: '#fff3f3', border: '1px solid #f5c6c6', borderRadius: '8px', color: '#c0392b', fontSize: '14px', marginBottom: '16px' }}>
-          {dbError}
-        </div>
-      )}
-
-      {dbRows.length > 0 && (
-        <div style={{ ...card, overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '600px' }}>
-            <thead>
-              <tr style={{ backgroundColor: '#f0f4ff' }}>
-                {dbColumns.map(col => (
-                  <th key={col} style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid #d0dcff', whiteSpace: 'nowrap', fontWeight: '600', color: '#444' }}>
-                    {col}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {dbRows.map((row, ri) => (
-                <tr key={ri} style={{ backgroundColor: ri % 2 === 0 ? 'white' : '#fafafa' }}>
-                  {dbColumns.map(col => {
-                    const isQCol = col.startsWith('Q');
-                    const value = isQCol
-                      ? (row.responses?.[col] ?? '—')
-                      : (row[col] ?? '—');
-                    return (
-                      <td key={col} style={{ padding: '9px 12px', borderBottom: '1px solid #eee', whiteSpace: 'nowrap', color: isQCol ? '#1a6fa8' : '#333' }}>
-                        {String(value)}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   );
 
