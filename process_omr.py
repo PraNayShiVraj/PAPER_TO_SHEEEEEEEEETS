@@ -50,14 +50,15 @@ def process_omr(file_path: str) -> dict:
         return {"error": f"OCR failed: {e}"}
 
     parse_prompt = f"""Extract data from this OMR OCR text into JSON:
-1. form_identity: slugified title (replace spaces and special characters (-,/,\,%,$,#,&,*,^ and etc all) with _ and make it in lowercase)
+1. form_identity: slugified title (replace spaces and special characters (-,/,%,$,#,&,*,^ and etc all) with _ and make it in lowercase)
 2. Date: YYYY-MM-DD
 3. Full_name: full name
 4. Age: integer or null
 5. Contact_Number: string
 6. Gender: string
-7. responses: {{question_in_words (don't include ?,_ or any other special characters): option in A,B,C,D,E format only never give it in words}}
+7. responses: {{question_in_numbers: option in A,B,C,D,E format only never give it in words}}
 8. if any of the above field is empty or not found, return ""
+9. if more than one option selected for a question then select the first one only and ignore the rest
 
 OCR TEXT:
 {ocr_text}

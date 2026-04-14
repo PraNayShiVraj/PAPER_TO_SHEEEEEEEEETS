@@ -1,6 +1,3 @@
 frontend/node_modules/
 .env
-.venv/
 venv/
-env/
-ENV/
