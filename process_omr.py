@@ -56,7 +56,7 @@ def process_omr(file_path: str) -> dict:
 4. Age: integer or null
 5. Contact_Number: string
 6. Gender: string
-7. responses: {{question_in_words (don't include ? or any other special characters): option in A,B,C,D,E format only never give it in words}}
+7. responses: {{question_in_words (don't include ?,_ or any other special characters): option in A,B,C,D,E format only never give it in words}}
 8. if any of the above field is empty or not found, return ""
 
 OCR TEXT:
